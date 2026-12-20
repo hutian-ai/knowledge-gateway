@@ -5,6 +5,7 @@ from typing import Annotated
 from urllib.parse import urlsplit
 from uuid import UUID
 from fastapi import FastAPI, Depends, Request
+from .catalog import CatalogQuery, catalog
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from mcp.server.fastmcp import FastMCP
@@ -90,6 +91,11 @@ def capabilities(resource_id: str, raw_token: str = Depends(token)):
 @app.get("/v1/resources/{resource_id}/documents", response_model=list[Document])
 def documents(resource_id: str, history: bool = False, raw_token: str = Depends(token)):
     return gateway.documents(raw_token, resource_id, history)
+
+
+@app.post("/v1/resources/{resource_id}/catalog")
+def document_catalog(resource_id: str, value: CatalogQuery, raw_token: str = Depends(token)):
+    return catalog(gateway, raw_token, resource_id, value)
 
 
 @app.get("/v1/resources/{resource_id}/documents/{document_id}", response_model=Document)

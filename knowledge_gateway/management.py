@@ -38,7 +38,8 @@ def mount_management(app, store):
         namespace = issuer.get("namespace_prefix", "") + resource_id
         binding = {"namespace": namespace, "connection_id": issuer["connection"], "description": ""}
         permissions = issuer.get("permissions", ["read", "write"])
-        if not set(permissions) <= {"read", "write"} or "read" not in permissions:
+        if (not set(permissions) <= {"read", "write", "write_rich"} or "read" not in permissions
+                or ("write_rich" in permissions and "write" not in permissions)):
             raise AccessDenied(503, "Invalid host provisioner grants")
         # Derivation makes retries return the same credential without storing plaintext tokens.
         token = "know_" + hmac.new(issuer["secret"].encode(), (issuer["id"] + ":" + resource_id).encode(), hashlib.sha256).hexdigest()

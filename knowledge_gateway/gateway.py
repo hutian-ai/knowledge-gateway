@@ -7,10 +7,24 @@ from pathlib import Path
 from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, Field
+import rfc8785
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from .policy import AccessDenied
 from .providers import PROVIDERS, IndexRejected
 from .admin import atomic_json
+
+
+class StoredWikiBody(BaseModel):
+    # A newer host can leave immutable records readable through the Markdown projection.
+    model_config = ConfigDict(extra="allow")
+    format: Literal["lexical"]
+    schemaVersion: int = Field(ge=1)
+    editorData: dict[str, JsonValue]
+
+
+class WikiBody(StoredWikiBody):
+    model_config = ConfigDict(extra="forbid")
+    schemaVersion: Literal[1]
 
 
 class ImportDocument(BaseModel):
@@ -19,9 +33,27 @@ class ImportDocument(BaseModel):
     title: str = Field(min_length=1, max_length=80)
     content: str = Field(min_length=1, max_length=200000)
     previousId: UUID | None = None
+    body: WikiBody | None = None
+    bodyHash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def check_body(self):
+        if self.body is None:
+            if self.bodyHash is not None:
+                raise ValueError("A rich body is required with its digest")
+            return self
+        tree = self.body.editorData
+        root = tree.get("root")
+        if set(tree) != {"root"} or not isinstance(root, dict) or root.get("type") != "root" or not isinstance(root.get("children"), list):
+            raise ValueError("Expected a serialized Lexical document")
+        encoded = rfc8785.dumps(self.body.model_dump(mode="json"))
+        if len(encoded) > 8 * 1024 * 1024 or hashlib.sha256(encoded).hexdigest() != self.bodyHash:
+            raise ValueError("Rich body size or digest is invalid")
+        return self
 
 
 class Document(ImportDocument):
+    body: StoredWikiBody | None = None
     createdAt: str
     status: Literal["indexing", "ready", "unknown", "failed"]
     upstreamIds: list[str] = Field(default_factory=list)
@@ -59,7 +91,7 @@ class Gateway:
     def capabilities(self, token, resource_id):
         resource, _ = self.binding(token, resource_id, "read")
         return {"protocol_version": "knowledge-gateway/1", "resource_id": resource_id,
-                "capabilities": {"formats": ["markdown"], "versions": True, "source": True,
+                "capabilities": {"formats": ["markdown", "lexical"], "versions": True, "source": True,
                                  "search": True, "operations": "document_status", "delete": False}}
 
     def documents(self, token, resource_id, history=False):
@@ -99,13 +131,15 @@ class Gateway:
     async def ingest(self, token, resource_id, value):
         async with self.locks.setdefault(resource_id, asyncio.Lock()):
             resource, directory = self.binding(token, resource_id, "write")
+            if value.body is not None:
+                self.store.authorize(token, resource_id, "write_rich")
             provider = self.provider(resource)
             payload = value.model_dump(mode="json")
             directory.mkdir(parents=True, exist_ok=True, mode=0o700)
             file = directory / (payload["id"] + ".json")
             if file.exists():
                 old = self.document(token, resource_id, payload["id"])
-                if any(old.get(k) != payload.get(k) for k in ("id", "title", "content", "previousId")):
+                if any(old.get(k) != payload.get(k) for k in ("id", "title", "content", "previousId", "bodyHash", "body")):
                     raise AccessDenied(409, "Document ID already belongs to different input")
                 return old  # Unknown is observable, never replayed as a new index mutation.
             records = self.documents(token, resource_id, history=True)
@@ -115,6 +149,10 @@ class Gateway:
             prior = next((d for d in records if d["id"] == payload.get("previousId")), None)
             if payload.get("previousId") and not prior:
                 raise AccessDenied(409, "Previous version is outside this resource")
+            if prior and prior.get("body") is not None and value.body is None:
+                raise AccessDenied(409, "Updating a rich document requires its versioned body")
+            if prior and prior.get("body") and prior["body"]["schemaVersion"] > value.body.schemaVersion:
+                raise AccessDenied(409, "This source uses a newer document schema")
             document = {**payload, "createdAt": datetime.now(timezone.utc).isoformat(), "status": "indexing",
                         "version": prior["version"] + 1 if prior else 1,
                         "contentSha256": hashlib.sha256(value.content.encode()).hexdigest(), "upstreamIds": []}

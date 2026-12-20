@@ -54,8 +54,10 @@ class Policy(BaseModel):
             if len(token_hash) != 64 or any(c not in "0123456789abcdef" for c in token_hash):
                 raise ValueError("Credentials must be keyed by SHA-256, never plaintext")
             for resource_id, permissions in credential.grants.items():
-                if resource_id not in self.resources or not set(permissions) <= {"read", "write", "confirm"}:
+                if resource_id not in self.resources or not set(permissions) <= {"read", "write", "write_rich", "confirm"}:
                     raise ValueError("Invalid resource grant")
+                if "write_rich" in permissions and "write" not in permissions:
+                    raise ValueError("Rich document writers require write permission")
                 if "write" in permissions and "read" not in permissions:
                     raise ValueError("Writers must also be able to observe their source and operation")
         return self

@@ -11,10 +11,23 @@ export const provisionerConfig = z
   .object({ url: z.url(), token: z.string().min(1) })
   .strict();
 export type ClientConfig = z.infer<typeof clientConfig>;
+export const wikiBodySchema = z.object({
+  format: z.literal("lexical"),
+  schemaVersion: z.literal(1),
+  editorData: z.object({ root: z.record(z.string(), z.unknown()) }),
+});
+const storedWikiBody = wikiBodySchema
+  .extend({ schemaVersion: z.number().int().positive() })
+  .passthrough();
 export const documentSchema = z.object({
   id: z.uuid(),
   title: z.string(),
   content: z.string(),
+  body: storedWikiBody.nullish(),
+  bodyHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .nullish(),
   previousId: z.uuid().nullable().optional(),
   createdAt: z.string(),
   status: z.enum(["indexing", "ready", "unknown", "failed"]),
@@ -24,12 +37,17 @@ export const documentSchema = z.object({
   errorCode: z.string().nullable().optional(),
 });
 export type KnowledgeDocument = z.infer<typeof documentSchema>;
-export interface ImportDocument {
+interface ImportBase {
   id: string;
   title: string;
   content: string;
   previousId?: string;
 }
+export type ImportDocument = ImportBase &
+  (
+    | { body: z.infer<typeof wikiBodySchema>; bodyHash: string }
+    | { body?: undefined; bodyHash?: undefined }
+  );
 const capabilitiesSchema = z.object({
   protocol_version: z.literal("knowledge-gateway/1"),
   resource_id: z.string(),
@@ -61,6 +79,21 @@ export class KnowledgeGatewayClient {
       z.array(documentSchema),
       "GET",
       this.path(`documents?history=${history}`),
+    );
+  }
+  catalog(query = "", cursor?: string, limit = 50) {
+    return this.transport.request(
+      z.object({
+        items: z.array(
+          documentSchema
+            .omit({ content: true, body: true, bodyHash: true })
+            .extend({ excerpt: z.string() }),
+        ),
+        next_cursor: z.string().nullable(),
+      }),
+      "POST",
+      this.path("catalog"),
+      { query, cursor, limit },
     );
   }
   document(id: string) {

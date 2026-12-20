@@ -44,6 +44,7 @@ def main():
     issue.add_argument("--name", required=True)
     issue.add_argument("--read", nargs="*", default=[])
     issue.add_argument("--write", nargs="*", default=[])
+    issue.add_argument("--write-rich", nargs="*", default=[], help="Trusted hosts that validate plugin content and its Markdown projection")
     issue.add_argument("--confirm", nargs="*", default=[])
     issue.add_argument("--expires-in", type=int, default=0, help="Seconds; zero means until revoked")
     issue.add_argument("--url", default="http://127.0.0.1:3333")
@@ -77,7 +78,7 @@ def main():
             if args.output.exists():
                 parser.error("Credential output already exists; choose a new path")
             grants = {}
-            for permission in ("read", "write", "confirm"):
+            for permission in ("read", "write", "write_rich", "confirm"):
                 for resource in getattr(args, permission):
                     if resource not in policy["resources"]:
                         parser.error("Unknown resource: " + resource)
@@ -86,6 +87,8 @@ def main():
                 parser.error("Provide grants and a non-negative expiry")
             if any("write" in permissions and "read" not in permissions for permissions in grants.values()):
                 parser.error("Writers also need --read so they can observe the source and original operation")
+            if any("write_rich" in permissions and "write" not in permissions for permissions in grants.values()):
+                parser.error("Trusted rich writers also need --write")
             raw_token = "know_" + secrets.token_urlsafe(32)
             credential_id = args.name + "-" + uuid4().hex[:10]
             record = {"id": credential_id, "grants": grants,
