@@ -21,6 +21,8 @@ Catalog accepts `query`, an opaque `cursor`, and `limit` (1–100, default 50). 
 
 Resource grants apply to discovery, import, list, search, source and operation observation. The operator maps each resource to a unique index namespace and private original directory. Source URIs and retrieved text never grant permissions. Provider credentials and filesystem paths never appear in ordinary results or errors. Scores are provider-local and do not imply factual accuracy.
 
+On first provisioning, a trusted host may include a JSON `display_name` of up to 255 characters in `PUT /admin/v1/resources/{resource_id}`. On import the gateway creates the AnythingLLM workspace using its assigned namespace, checks the slug and applies the label only while the default name is in place. The slug, original directory and permissions remain stable. A label failure can be retried on a later import without replaying the original document.
+
 The caller receives immutable document IDs and versions, not World-specific page links. The host may construct its own authorized links. Indexes are derived; original sources and version references remain authoritative. The initial adapter supports Markdown through AnythingLLM; capability discovery explicitly marks deletion unsupported.
 
 HTTP 401/403 deny access; 404 means no document in the authorized resource; 409 rejects conflicting input/version transitions; 5xx means the service could not confirm a result. Unknown and failed imports retain readable originals. `operation.status` maps ready to completed and indexing to processing. A process-interrupted indexing record is observed as unknown.

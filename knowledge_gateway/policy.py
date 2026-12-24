@@ -15,6 +15,7 @@ class Resource(BaseModel):
     namespace: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
     connection_id: str = Field(default="anythingllm", pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
     description: str = ""
+    display_name: str | None = Field(default=None, max_length=255, exclude_if=lambda v: v is None)
     library: str | None = None
     source_prefix: str = "knowledge://document/"
 

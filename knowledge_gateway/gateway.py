@@ -159,7 +159,9 @@ class Gateway:
             atomic_json(file, document)
             self.active.add((resource_id, payload["id"]))
             try:
-                document["upstreamIds"] = await provider.index(resource.namespace, document, resource.source_prefix + payload["id"])
+                document["upstreamIds"] = await provider.index(
+                    resource.namespace, document, resource.source_prefix + payload["id"], resource.display_name
+                )
                 document["status"] = "ready"
             except IndexRejected:
                 document.update(status="failed", errorCode="index_rejected")

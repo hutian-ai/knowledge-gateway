@@ -1,4 +1,6 @@
 """Index adapters. Documents and their stable versions are owned by the gateway."""
+import asyncio
+import logging
 from urllib.parse import quote
 from typing import Protocol
 import httpx
@@ -6,7 +8,7 @@ from .policy import AccessDenied
 
 
 class IndexProvider(Protocol):
-    async def index(self, namespace: str, document: dict, source_uri: str) -> list[str]: ...
+    async def index(self, namespace: str, document: dict, source_uri: str, display_name: str | None = None) -> list[str]: ...
     async def search(self, namespace: str, query: str, limit: int) -> list[dict]: ...
 
 
@@ -34,10 +36,25 @@ class AnythingLLM:
         except ValueError:
             raise AccessDenied(502, "Index returned an invalid response") from None
 
-    async def index(self, namespace, document, source_uri):
-        workspace = await self.request("GET", "/api/v1/workspace/" + quote(namespace, safe=""))
-        if not workspace.get("workspace"):
-            await self.request("POST", "/api/v1/workspace/new", {"name": namespace})
+    async def ensure_workspace(self, namespace: str, display_name: str | None):
+        path = "/api/v1/workspace/" + quote(namespace, safe="")
+        workspace = (await self.request("GET", path)).get("workspace")
+        if not workspace:
+            # Creation derives the slug from the name. Only a subsequent rename preserves it.
+            workspace = (await self.request("POST", "/api/v1/workspace/new", {"name": namespace}))["workspace"]
+        elif isinstance(workspace, list):
+            workspace, = workspace
+        if workspace["slug"] != namespace:
+            raise IndexRejected("Index workspace does not match the assigned namespace")
+        if display_name and workspace["name"] == namespace:
+            try:
+                async with asyncio.timeout(2):
+                    await self.request("POST", path + "/update", {"name": display_name})
+            except (AccessDenied, IndexRejected, TimeoutError):
+                logging.warning("Workspace label not confirmed; will check on a later import")
+
+    async def index(self, namespace, document, source_uri, display_name=None):
+        await self.ensure_workspace(namespace, display_name)
         result = await self.request("POST", "/api/v1/document/raw-text", {
             "textContent": document["content"], "addToWorkspaces": namespace,
             "metadata": {"title": document["id"] + ".md", "docSource": source_uri, "description": document["title"]}})
