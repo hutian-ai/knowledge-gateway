@@ -156,11 +156,12 @@ export class KnowledgeGatewayAdminClient {
   constructor(config: z.infer<typeof provisionerConfig>) {
     this.transport = new GatewayTransport(provisionerConfig.parse(config));
   }
-  provision(resourceId: string) {
+  provision(resourceId: string, displayName?: string) {
     return this.transport.request(
       clientConfig,
       "PUT",
       `/admin/v1/resources/${segment(resourceId)}`,
+      displayName ? { display_name: displayName } : undefined,
     );
   }
 }
